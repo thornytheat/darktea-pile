@@ -84,11 +84,17 @@ class BrewProbeService:
         retractions = self._store.list_retractions(pile_id=pile_id)
         if cp is None:
             digest = hashlib.sha256(f"empty:{pile_id}:{active.rule_version}".encode("utf-8")).hexdigest()[:24]
-            return ReconcileAuditSummary(pile_id, active.rule_version, 0, len(retractions), len(quarantines), 0, 0.0, 0.0, True, "none", digest)
+            return ReconcileAuditSummary(pile_id, active.rule_version, 0, len(retractions), len(quarantines), 0, 0.0, 0.0, True, "none", digest, 0, 0)
 
         retracted_ids = {r.batch_id for r in retractions}
-        active_batches = [b for b in batches if b.rule_version == cp.rule_version and b.status == "COMMITTED"]
+        active_batches = [
+            b
+            for b in batches
+            if b.rule_version == cp.rule_version and b.status in ("COMMITTED", "CORROBORATED")
+        ]
         retracted_count = sum(1 for b in batches if b.batch_id in retracted_ids or b.status == "RETRACTED")
+        pending_count = sum(1 for b in batches if b.status == "PENDING_REVIEW")
+        corroborated_count = sum(1 for b in batches if b.status == "CORROBORATED")
         rebuilt_w = [math.fsum(b.delta_weights[dim] for b in active_batches) for dim in range(5)]
         rebuilt_tb = min(1.0, max(0.0, math.fsum([0.25] + [b.delta_theabrownin for b in active_batches])))
 
@@ -99,11 +105,13 @@ class BrewProbeService:
             "pile_id": pile_id, "rule_version": cp.rule_version, "rebuilt_w": [round(v, 12) for v in rebuilt_w],
             "rebuilt_tb": round(rebuilt_tb, 12), "committed_batches": len(active_batches),
             "retracted_batches": retracted_count, "quarantined_shards": len(quarantines),
+            "pending_review_batches": pending_count,
         }
         rec_digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()[:24]
         return ReconcileAuditSummary(
             pile_id, cp.rule_version, len(active_batches), retracted_count, len(quarantines),
             cp.revision, max_w_drift, tb_drift, balanced, cp.state_digest, rec_digest,
+            pending_count, corroborated_count,
         )
 
     def _run_isolated_mode(

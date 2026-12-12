@@ -3,6 +3,7 @@
 from .contracts import (
     BatchLedgerEntry,
     CellarStoreError,
+    DriftGateRecord,
     IdempotencyConflictError,
     OptimisticLockError,
     PileCheckpoint,
@@ -17,6 +18,7 @@ __all__ = [
     "BatchLedgerEntry",
     "CellarStoreError",
     "CellarStoreService",
+    "DriftGateRecord",
     "IdempotencyConflictError",
     "OptimisticLockError",
     "PileCheckpoint",

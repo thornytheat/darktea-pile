@@ -9,6 +9,7 @@ import unittest
 import urllib.request
 from contextlib import redirect_stdout
 
+from darktea_pile.aroma_sentinel.contracts import BurnGuardPolicy
 from darktea_pile.cellar_store.contracts import RuleVersionRecord
 from darktea_pile.cli import main as cli_main
 from darktea_pile.http_api import DarkTeaApp, create_http_server
@@ -108,6 +109,55 @@ class TestCliAndHttp(unittest.TestCase):
             self.assertEqual(st_stale, 200)
             self.assertEqual(stale_body["receipts"], [])
             self.assertEqual(stale_body["decisions"][0]["action"], "QUARANTINE")
+        finally:
+            app.close()
+
+    def test_http_drift_gate_hold_and_late_corroboration_flow(self) -> None:
+        app = DarkTeaApp(db_path=":memory:")
+        try:
+            app.sentinel._policy = BurnGuardPolicy(max_theabrownin_jump=0.02)
+
+            def reading(seq: int, temp: float, tb: float, turn_cycle: int, ts: float) -> dict:
+                return {
+                    "cellar_room": "room-east-01", "pile_id": "pile-anhua-01", "turn_cycle": turn_cycle,
+                    "layer_depth_cm": 45, "probe_id": f"h-{seq:02d}", "sample_seq": seq, "timestamp_s": ts,
+                    "core_temp_c": temp, "leaf_moisture": 0.28, "polyphenol_pct": 0.15,
+                    "microbial_load": 40000.0, "observed_theabrownin": tb, "valid_mask": True,
+                }
+
+            jump = [reading(0, 60.0, 0.95, 2, 1000.0), reading(1, 60.5, 0.97, 2, 1010.0)]
+            st, body = app.dispatch(
+                "POST", "/api/piles/batches",
+                json.dumps({"batch_id": "http-jump", "microbatch_size": 2, "readings": jump}).encode("utf-8"),
+            )
+            self.assertEqual(st, 200)
+            self.assertEqual(body["held_pending_review"], 1)
+            self.assertEqual(body["verdicts"][0]["status"], "BLOCK")
+            self.assertEqual(body["receipts"], [])
+
+            st_p, pending_body = app.dispatch("GET", "/api/piles/pending?pile_id=pile-anhua-01")
+            self.assertEqual(st_p, 200)
+            self.assertEqual([g["batch_id"] for g in pending_body["pending"]], ["http-jump"])
+
+            # Replaying the same batch must return the same original adjudication, no double post.
+            st_r, replay_body = app.dispatch(
+                "POST", "/api/piles/batches",
+                json.dumps({"batch_id": "http-jump", "microbatch_size": 2, "readings": jump}).encode("utf-8"),
+            )
+            self.assertEqual(st_r, 200)
+            self.assertEqual(replay_body["verdicts"][0]["status"], "BLOCK")
+
+            late = [reading(2, 58.0, 0.9, 2, 5000.0), reading(3, 64.0, 0.92, 2, 5060.0)]
+            st_c, corr_body = app.dispatch(
+                "POST", "/api/piles/corroborate",
+                json.dumps({"batch_id": "http-jump", "late_readings": late}).encode("utf-8"),
+            )
+            self.assertEqual(st_c, 200)
+            self.assertTrue(corr_body["report"]["confirmed"])
+            self.assertTrue(corr_body["report"]["promoted"])
+            self.assertEqual(app.store.get_batch("http-jump").status, "CORROBORATED")
+            self.assertTrue(corr_body["reconcile"]["balanced"])
+            self.assertEqual(corr_body["reconcile"]["pending_review_batches"], 0)
         finally:
             app.close()
 

@@ -119,6 +119,34 @@ class RetractionRecord:
         return {**asdict(self), "reversed_delta": list(self.reversed_delta)}
 
 
+# Batch ledger lifecycle states.
+BATCH_STATUS_COMMITTED = "COMMITTED"
+BATCH_STATUS_PENDING_REVIEW = "PENDING_REVIEW"
+BATCH_STATUS_RETRACTED = "RETRACTED"
+BATCH_STATUS_CORROBORATED = "CORROBORATED"
+
+
+@dataclass(frozen=True)
+class DriftGateRecord:
+    """Persisted drift verdict so concurrent retries read the original adjudication."""
+
+    batch_id: str
+    pile_id: str
+    rule_version: str
+    turn_cycle: int
+    status: str
+    weight_drift_l2: float
+    theabrownin_jump: float
+    max_core_temp_c: float
+    reason: str
+    payload_hash: str
+    warming_rate_c_per_s: float = 0.0
+    created_at_s: float = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
 def compute_checkpoint_digest(
     pile_id: str, rule_version: str, weights: tuple[float, float, float, float, float],
     theabrownin_idx: float, total_valid_samples: int,

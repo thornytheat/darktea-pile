@@ -6,6 +6,7 @@ from .cellar_db import CellarDB
 from .contracts import (
     BatchLedgerEntry,
     CellarStoreError,
+    DriftGateRecord,
     PileCheckpoint,
     QuarantineShardRecord,
     RetractionRecord,
@@ -87,6 +88,18 @@ class CellarStoreService:
 
     def mark_batch_retracted(self, batch_id: str) -> None:
         self._db.mark_batch_status(batch_id, "RETRACTED")
+
+    def promote_batch(self, batch_id: str, status: str, retractable: bool = True) -> None:
+        self._db.promote_batch_status(batch_id, status, 1 if retractable else 0)
+
+    def record_drift_gate(self, rec: DriftGateRecord) -> DriftGateRecord:
+        return self._db.record_drift_gate(rec)
+
+    def get_drift_gate(self, batch_id: str) -> DriftGateRecord | None:
+        return self._db.fetch_drift_gate(batch_id)
+
+    def list_drift_gates(self, pile_id: str | None = None, status: str | None = None) -> list[DriftGateRecord]:
+        return self._db.list_drift_gates(pile_id=pile_id, status=status)
 
     def record_quarantine(self, rec: QuarantineShardRecord) -> QuarantineShardRecord:
         return self._db.record_quarantine(rec)

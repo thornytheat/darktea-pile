@@ -19,6 +19,8 @@ class ReconcileAuditSummary:
     balanced: bool
     checkpoint_digest: str
     reconcile_digest: str
+    pending_review_batches: int = 0
+    corroborated_batches: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

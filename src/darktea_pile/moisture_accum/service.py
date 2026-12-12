@@ -38,6 +38,15 @@ class MoistureAccumService:
             raise VersionMismatchError(f"Gradient rule_version={reduced.rule_version} != schedule {schedule.rule_version}")
         return compute_pile_step(state, reduced, schedule)
 
+    def preview_reduced_gradient(self, reduced: ReducedPileGradient) -> tuple[PileCheckpoint, AccumStepResult]:
+        """Compute the step a reduced gradient would produce without persisting anything."""
+        active_rule = self._store.assert_rule_version_active(reduced.rule_version)
+        current_cp = self._store.get_or_init_checkpoint(reduced.pile_id, reduced.cellar_room, active_rule.rule_version)
+        step = compute_pile_step(
+            PileWeightState.from_checkpoint(current_cp), reduced, AccumulationSchedule.from_rule(active_rule)
+        )
+        return current_cp, step
+
     def schedule_lr(self, schedule: AccumulationSchedule, turn_cycle: int) -> float:
         return turn_cycle_learning_rate(schedule, turn_cycle)
 

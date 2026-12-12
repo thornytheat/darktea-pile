@@ -2,6 +2,8 @@
 
 from .contracts import (
     BurnGuardPolicy,
+    CorroborationReport,
+    CorrectedTurn,
     DriftVerdict,
     QuarantineDecision,
     RetractionReceipt,
@@ -12,6 +14,8 @@ from .service import AromaSentinelService
 __all__ = [
     "AromaSentinelService",
     "BurnGuardPolicy",
+    "CorroborationReport",
+    "CorrectedTurn",
     "DriftVerdict",
     "QuarantineDecision",
     "RetractionReceipt",

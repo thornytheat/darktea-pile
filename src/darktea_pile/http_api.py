@@ -31,6 +31,8 @@ REGISTERED_ROUTES = (
     {"method": "GET", "path": "/api/piles/state", "summary": "Inspect pile checkpoints and version"},
     {"method": "POST", "path": "/api/piles/versions/rollback", "summary": "Rollback rule version"},
     {"method": "POST", "path": "/api/piles/audit", "summary": "Run reconcile audit or 5-mode replay"},
+    {"method": "GET", "path": "/api/piles/pending", "summary": "List drift-held PENDING_REVIEW batches"},
+    {"method": "POST", "path": "/api/piles/corroborate", "summary": "Corroborate a held drift jump with a late independent reading"},
 )
 
 
@@ -106,6 +108,15 @@ class DarkTeaApp:
                 payload = self._decode_json(body)
                 return self._handle_audit(payload)
 
+            if upper == "GET" and path == "/api/piles/pending":
+                pile_id = query.get("pile_id", [None])[0]
+                pending = self.sentinel.list_pending_batches(pile_id=pile_id)
+                return HTTPStatus.OK, {"pending": [g.to_dict() for g in pending]}
+
+            if upper == "POST" and path == "/api/piles/corroborate":
+                payload = self._decode_json(body)
+                return self._handle_corroborate(payload)
+
             return HTTPStatus.NOT_FOUND, {"error": f"Route not found: {upper} {path}"}
         except (SamplerError, json.JSONDecodeError, KeyError, ValueError, TypeError) as exc:
             return HTTPStatus.BAD_REQUEST, {"error": str(exc)}
@@ -164,7 +175,11 @@ class DarkTeaApp:
         _, micros, _ = self.reducer.reduce_slices_with_rule(
             partition.slices, rule_rec, weights_by_pile=weights_map
         )
-        receipts, decisions, verdicts = self.sentinel.screen_and_commit_micros(batch_id, micros)
+        held_warming_rate = self.sentinel._warming_rate_c_per_s(readings)  # noqa: SLF001
+        receipts, decisions, verdicts = self.sentinel.screen_and_commit_micros(
+            batch_id, micros, held_warming_rate=held_warming_rate
+        )
+        blocked = [v.to_dict() for v in verdicts if v.status == "BLOCK"]
         return HTTPStatus.OK, {
             "batch_id": batch_id,
             "in_window_count": partition.in_window_count,
@@ -173,7 +188,22 @@ class DarkTeaApp:
             "receipts": [r.to_dict() for r in receipts],
             "decisions": [d.to_dict() for d in decisions],
             "verdicts": [v.to_dict() for v in verdicts],
+            "held_pending_review": len(blocked),
+            "blocked_verdicts": blocked,
         }
+
+    def _handle_corroborate(self, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        batch_id = str(payload.get("batch_id", "")).strip()
+        if not batch_id:
+            raise ValueError("batch_id is required")
+        raw_readings = payload.get("late_readings")
+        if not isinstance(raw_readings, list) or not raw_readings:
+            raise ValueError("late_readings must be a non-empty list")
+        late_readings = self.sampler.parse_readings(raw_readings)
+        reason = str(payload.get("reason", "http_late_corroboration"))
+        report = self.sentinel.corroborate_pending_batch(batch_id, late_readings, reason=reason)
+        audit = self.probe.audit_reconcile(report.pile_id)
+        return HTTPStatus.OK, {"report": report.to_dict(), "reconcile": audit.to_dict()}
 
     def _handle_rollback(self, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         target = str(payload.get("target_version", "")).strip()

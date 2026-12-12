@@ -10,6 +10,7 @@ import time
 from .contracts import (
     BatchLedgerEntry,
     CellarStoreError,
+    DriftGateRecord,
     IdempotencyConflictError,
     OptimisticLockError,
     PileCheckpoint,
@@ -41,6 +42,10 @@ SCHEMA_SQL = (
     "CREATE TABLE IF NOT EXISTS late_retractions (retraction_id TEXT PRIMARY KEY, batch_id TEXT NOT NULL UNIQUE,"
     " pile_id TEXT NOT NULL, reason TEXT NOT NULL, reversed_delta_json TEXT NOT NULL,"
     " reversed_theabrownin REAL NOT NULL, applied_revision INTEGER NOT NULL, created_at_s REAL NOT NULL);"
+    "CREATE TABLE IF NOT EXISTS drift_gate_verdicts (batch_id TEXT PRIMARY KEY, pile_id TEXT NOT NULL,"
+    " rule_version TEXT NOT NULL, turn_cycle INTEGER NOT NULL, status TEXT NOT NULL, weight_drift_l2 REAL NOT NULL,"
+    " theabrownin_jump REAL NOT NULL, max_core_temp_c REAL NOT NULL, reason TEXT NOT NULL,"
+    " payload_hash TEXT NOT NULL, warming_rate_c_per_s REAL NOT NULL DEFAULT 0.0, created_at_s REAL NOT NULL);"
 )
 
 
@@ -211,6 +216,52 @@ class CellarDB:
         with self._lock:
             self._conn.execute("UPDATE ferment_batch_ledger SET status=?, retractable=0 WHERE batch_id=?", (status, batch_id))
             self._conn.commit()
+
+    def promote_batch_status(self, batch_id: str, status: str, retractable: int) -> None:
+        """Move a held ledger row to a new lifecycle state without clearing its retractable flag."""
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE ferment_batch_ledger SET status=?, retractable=? WHERE batch_id=?",
+                (status, retractable, batch_id),
+            )
+            if cur.rowcount != 1:
+                raise CellarStoreError(f"Cannot promote unknown batch_id={batch_id}")
+            self._conn.commit()
+
+    def record_drift_gate(self, rec: DriftGateRecord) -> DriftGateRecord:
+        now = rec.created_at_s or time.time()
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO drift_gate_verdicts VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
+                " ON CONFLICT(batch_id) DO NOTHING",
+                (rec.batch_id, rec.pile_id, rec.rule_version, rec.turn_cycle, rec.status, rec.weight_drift_l2,
+                 rec.theabrownin_jump, rec.max_core_temp_c, rec.reason, rec.payload_hash,
+                 rec.warming_rate_c_per_s, now),
+            )
+            self._conn.commit()
+            saved = self.fetch_drift_gate(rec.batch_id)
+            assert saved is not None
+            return saved
+
+    def fetch_drift_gate(self, batch_id: str) -> DriftGateRecord | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM drift_gate_verdicts WHERE batch_id=?", (batch_id,)).fetchone()
+            return DriftGateRecord(**dict(row)) if row else None
+
+    def list_drift_gates(self, pile_id: str | None = None, status: str | None = None) -> list[DriftGateRecord]:
+        clauses, params = [], []
+        if pile_id is not None:
+            clauses.append("pile_id=?")
+            params.append(pile_id)
+        if status is not None:
+            clauses.append("status=?")
+            params.append(status)
+        sql = "SELECT * FROM drift_gate_verdicts"
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        sql += " ORDER BY created_at_s ASC, batch_id ASC"
+        with self._lock:
+            return [DriftGateRecord(**dict(r)) for r in self._conn.execute(sql, tuple(params)).fetchall()]
 
     def record_quarantine(self, rec: QuarantineShardRecord) -> QuarantineShardRecord:
         now = rec.created_at_s or time.time()

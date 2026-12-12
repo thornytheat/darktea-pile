@@ -14,6 +14,12 @@ class BurnGuardPolicy:
     downweight_factor: float = 0.25
     max_weight_drift_l2: float = 0.35
     max_theabrownin_jump: float = 0.15
+    # When True (default), BLOCK drift verdicts hold the batch in PENDING_REVIEW
+    # instead of mutating the pile checkpoint, until a late reading corroborates them.
+    drift_gate_enabled: bool = True
+    # Minimum core-temperature acceleration (deg C per second) a late independent
+    # reading must show over the held batch to corroborate the jump as a real trend.
+    corroborate_min_warming_rate: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -71,4 +77,40 @@ class RollbackIsolationReport:
         data = asdict(self)
         data["rolled_back_versions"] = list(self.rolled_back_versions)
         data["restored_piles"] = list(self.restored_piles)
+        return data
+
+
+@dataclass(frozen=True)
+class CorrectedTurn:
+    """One already-committed turn-cycle result that was re-applied after a held jump was confirmed."""
+
+    batch_id: str
+    turn_cycle: int
+    revision_before: int
+    revision_after: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class CorroborationReport:
+    """Result of a late independent reading adjudicating a PENDING_REVIEW drift jump."""
+
+    batch_id: str
+    pile_id: str
+    rule_version: str
+    confirmed: bool
+    pending_turn_cycle: int
+    late_warming_rate_c_per_s: float
+    held_warming_rate_c_per_s: float
+    promoted: bool
+    corrected_turns: tuple[CorrectedTurn, ...]
+    checkpoint_revision: int
+    state_digest: str
+    reason: str
+
+    def to_dict(self) -> dict[str, Any]:
+        data = asdict(self)
+        data["corrected_turns"] = [c.to_dict() for c in self.corrected_turns]
         return data

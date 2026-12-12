@@ -26,7 +26,7 @@ heap_sampler ──▶ ferment_reduce ───┴──────────
 3. `polyphenol_norm`：依赖 `heap_sampler.contracts` 与 `cellar_store.contracts`，执行中心偏移方差计算、零方差护栏、哨兵探针剔除、填充空槽零贡献保障以及菌群对数限幅。
 4. `ferment_reduce`：依赖 `heap_sampler.contracts`、`polyphenol_norm.contracts` 与 `polyphenol_norm.service`，执行规范键排序下的扩展精度补偿求和与分片统计量无偏合并，生成确定性梯度与校验摘要。
 5. `moisture_accum`：依赖 `ferment_reduce` 与 `cellar_store`，实现微批梯度精确累积、步长 L2 裁剪、翻堆轮次学习率衰减调度与规则版本前置核验。
-6. `aroma_sentinel`：依赖 `ferment_reduce.contracts`、`moisture_accum` 与 `cellar_store`，完成批间漂移裁决、烧堆异常分片降权隔离、迟到化验单逆向撤回以及回滚后脏批次拦截。
+6. `aroma_sentinel`：依赖 `ferment_reduce.contracts`、`moisture_accum` 与 `cellar_store`，完成批间漂移裁决与门控持留（`PENDING_REVIEW`）、烧堆异常分片降权隔离、迟到化验单逆向撤回、迟到独立读数印证后的回溯校正以及回滚后脏批次拦截。
 7. `brew_probe`：汇聚全部上游门面，提供批前后数值对账摘要、五态等价对拍回放与线性复杂度压测。
 
 ## 3. 核心数值稳定性与状态一致性机制
@@ -46,6 +46,13 @@ heap_sampler ──▶ ferment_reduce ───┴──────────
 ### 3.4 持久化版本隔离与幂等控制
 - `cellar_store` 在提交规则版本回滚时，将高版本号标记为 `ROLLED_BACK`，恢复目标版本号为 `ACTIVE` 并可回退对应茶堆检查点基线；后续所有带有已回滚或非活动版本号的微批在进入缩放或累积前被直接隔离，不会污染活动权重。
 - 同一 `batch_id` 重复提交时，若 `payload_hash` 一致则幂等返回原回执；若哈希不同则拒绝覆盖；并发更新通过检查点 `revision` 乐观锁保护。
+
+### 3.5 漂移门控、待核持留与迟到印证回溯
+- 微批在落库前先经 `aroma_sentinel` 预览单步增量并裁决 `DriftVerdict`；裁决为 `BLOCK`（参数 L2 漂移或茶褐素转化度跳变超阈）时不触碰堆位检查点，而是把精确增量以 `PENDING_REVIEW` 写入批次台账，并把裁决（含持留升温速率）持久化到 `drift_gate_verdicts`，交班对账只汇总 `COMMITTED`/`CORROBORATED` 增量，因此待核跳变不会被误计为正常入账。
+- 跳变待核不阻塞后续翻堆：后续轮次仍基于当前已确认检查点走势正常提交。
+- 迟到独立读数以最小二乘升温斜率（°C/s）与持留批次比较，升温更快即印证走势；印证通过后待核批次提升为 `CORROBORATED`，并从初始基线按 `(turn_cycle, batch_id)` 规范顺序，用台账精确增量一次性重建检查点。该重建与对账的 `math.fsum` 重建逐位一致，使同规则版本下不早于持留轮次的已出翻堆结果同步校正、走势与对账平衡。
+- 同 `batch_id` 的并发重试在服务门面内按批次串行化（逐把可重入锁），叠加 SQLite 写锁与台账唯一键，保证只入账一次且重放读到同一原始裁决。
+- 空探针与零方差输入下，掩码槽严格零贡献、零方差护栏输出有限零向量，拆批/逐条/合批/乱序/多分片五态保持逐位等价；归约与累积均为单次线性扫描，吞吐与峰值内存维持 O(N)。
 
 ## 4. 二期演进扩展预留
 

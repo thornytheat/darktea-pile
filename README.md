@@ -43,8 +43,8 @@ PYTHONPATH=src python3 -m darktea_pile.cli serve --host 127.0.0.1 --port 18603
 - `polyphenol_norm`：堆心温度/含水率/茶多酚中心偏移防抵消缩放、零方差保护、异常探针哨兵隔离与菌群对数限幅稳定化。
 - `ferment_reduce`：规范键排序与扩展精度补偿求和归约，使逐条、微批、合批、乱序与带空槽多分片五种输入形态输出一致梯度与校验摘要。
 - `moisture_accum`：茶褐素转化度微批梯度步进累积、L2 范数步长裁剪、翻堆轮次学习率衰减调度与规则版本一致性拦截。
-- `aroma_sentinel`：批间参数漂移裁决、高温烧堆分片降权隔离、迟到化验单精确逆向撤回与回滚后陈旧版本批次隔离。
-- `brew_probe`：批前后台账数值对账摘要、五态等价对拍与线性复杂度压测。
+- `aroma_sentinel`：批间参数漂移裁决与门控持留（茶褐素跳变 `BLOCK` 入 `PENDING_REVIEW` 而不污染检查点）、高温烧堆分片降权隔离、迟到化验单精确逆向撤回、迟到独立读数印证后的回溯校正与回滚后陈旧版本批次隔离。
+- `brew_probe`：批前后台账数值对账摘要（区分待核/已印证批次）、五态等价对拍与线性复杂度压测。
 
 详细架构与接口规范见 [docs/DESIGN.md](docs/DESIGN.md) 和 [docs/SPEC.md](docs/SPEC.md)。
 
@@ -59,6 +59,8 @@ PYTHONPATH=src python3 -m darktea_pile.cli serve --host 127.0.0.1 --port 18603
 | `POST` | `/api/piles/batches` | 提交发酵堆探针微批数据，执行缩放、归约、漂移裁决与检查点落库 |
 | `GET` | `/api/piles/state` | 查询指定 `pile_id` 或全部茶堆当前参数权重、`theabrownin_idx` 与活动规则版本 |
 | `POST` | `/api/piles/versions/rollback` | 回滚活动规则版本并自动隔离旧版本在途脏批次 |
+| `GET` | `/api/piles/pending` | 查询漂移门控持留的 `PENDING_REVIEW` 批次与原始裁决 |
+| `POST` | `/api/piles/corroborate` | 用迟到独立读数印证持留跳变，通过则提升并回溯校正已出翻堆 |
 | `POST` | `/api/piles/audit` | 执行批前后对账或触发五态数值等价回放 |
 
 ## 可选容器化部署
