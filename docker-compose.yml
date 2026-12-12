@@ -1,0 +1,11 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "18603:18603"
+    environment:
+      PYTHONPATH: /app/src
+      DARKTEA_DB_PATH: /tmp/darktea_cellar.sqlite3
+    restart: unless-stopped
